@@ -1,0 +1,59 @@
+{
+  "name": "duemate",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Full-stack recurring expense and salary reminder application",
+  "engines": {
+    "node": ">=20.0.0"
+  },
+  "scripts": {
+    "dev": "next dev",
+    "postinstall": "prisma generate",
+    "build": "prisma generate && next build",
+    "start": "next start",
+    "lint": "next lint",
+    "typecheck": "tsc --noEmit",
+    "db:generate": "prisma generate",
+    "db:migrate": "prisma migrate dev",
+    "db:migrate:deploy": "prisma migrate deploy",
+    "db:migrate:status": "prisma migrate status",
+    "db:push": "prisma db push",
+    "db:seed": "tsx prisma/seed.ts",
+    "db:reset": "prisma migrate reset --force",
+    "worker:notifications": "tsx src/workers/notification-worker.ts",
+    "worker:scheduler": "tsx src/workers/scheduler.ts"
+  },
+  "prisma": {
+    "seed": "tsx prisma/seed.ts"
+  },
+  "dependencies": {
+    "@prisma/client": "^6.16.0",
+    "bcryptjs": "^3.0.2",
+    "bullmq": "^5.58.0",
+    "clsx": "^2.1.1",
+    "ioredis": "^5.7.0",
+    "jose": "^6.1.0",
+    "lucide-react": "^0.542.0",
+    "luxon": "^3.7.2",
+    "next": "^15.5.0",
+    "react": "^19.1.0",
+    "react-dom": "^19.1.0",
+    "tailwind-merge": "^3.3.1",
+    "tsx": "^4.20.5",
+    "zod": "^3.25.76"
+  },
+  "devDependencies": {
+    "@eslint/eslintrc": "^3.3.1",
+    "@tailwindcss/postcss": "4.1.18",
+    "@types/bcryptjs": "^2.4.6",
+    "@types/luxon": "^3.7.1",
+    "@types/node": "^22.18.0",
+    "@types/react": "^19.1.8",
+    "@types/react-dom": "^19.1.7",
+    "eslint": "^9.34.0",
+    "eslint-config-next": "15.5.0",
+    "prisma": "^6.16.0",
+    "tailwindcss": "4.1.18",
+    "typescript": "^5.9.2"
+  }
+}

@@ -1,0 +1,162 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+enum ExpenseCategory {
+  COOK
+  CLEANER
+  DRIVER
+  DOG_WALKER
+  RENT
+  ELECTRICITY
+  OTHER
+}
+
+enum RecurrenceType {
+  MONTHLY
+  ONE_TIME
+}
+
+enum ExpenseStatus {
+  ACTIVE
+  PAID
+  PAUSED
+}
+
+enum ReminderChannel {
+  IN_APP
+  EMAIL
+  WEBHOOK
+}
+
+enum NotificationStatus {
+  QUEUED
+  PROCESSING
+  SENT
+  FAILED
+  DEAD_LETTER
+}
+
+model User {
+  id           String   @id @default(cuid())
+  name         String
+  email        String   @unique
+  passwordHash String
+  timezone     String   @default("Asia/Kolkata")
+  currency     String   @default("INR")
+  createdAt    DateTime @default(now())
+  updatedAt    DateTime @updatedAt
+
+  expenses         Expense[]
+  reminderRules    ReminderRule[]
+  payments         Payment[]
+  notificationLogs NotificationLog[]
+
+  @@map("users")
+}
+
+model Expense {
+  id                String          @id @default(cuid())
+  userId            String
+  title             String
+  amount            Decimal         @db.Decimal(12, 2)
+  category          ExpenseCategory
+  recipient         String
+  dueDate           DateTime        @db.Date
+  anchorDay         Int
+  recurrence        RecurrenceType  @default(MONTHLY)
+  status            ExpenseStatus   @default(ACTIVE)
+  notes             String?
+  lastPaidAt        DateTime?
+  lastPaidCycleDate DateTime?       @db.Date
+  createdAt         DateTime        @default(now())
+  updatedAt         DateTime        @updatedAt
+
+  user             User              @relation(fields: [userId], references: [id], onDelete: Cascade)
+  reminderRules    ReminderRule[]
+  payments         Payment[]
+  notificationLogs NotificationLog[]
+
+  @@index([userId, status, dueDate])
+  @@index([userId, category])
+  @@index([userId, createdAt(sort: Desc)])
+  @@index([status, dueDate])
+  @@map("expenses")
+}
+
+model ReminderRule {
+  id                     String          @id @default(cuid())
+  userId                 String
+  expenseId              String
+  daysBefore             Int
+  notifyTimeLocal        String          @default("09:00")
+  channel                ReminderChannel @default(IN_APP)
+  isActive               Boolean         @default(true)
+  nextTriggerAt          DateTime?
+  lastTriggeredCycleDate DateTime?       @db.Date
+  createdAt              DateTime        @default(now())
+  updatedAt              DateTime        @updatedAt
+
+  user             User              @relation(fields: [userId], references: [id], onDelete: Cascade)
+  expense          Expense           @relation(fields: [expenseId], references: [id], onDelete: Cascade)
+  notificationLogs NotificationLog[]
+
+  @@unique([expenseId, daysBefore, notifyTimeLocal, channel])
+  @@index([isActive, nextTriggerAt])
+  @@index([userId, isActive, nextTriggerAt])
+  @@index([expenseId])
+  @@map("reminder_rules")
+}
+
+model Payment {
+  id               String   @id @default(cuid())
+  userId           String
+  expenseId        String
+  amount           Decimal  @db.Decimal(12, 2)
+  paidAt           DateTime @default(now())
+  billingCycleDate DateTime @db.Date
+  notes            String?
+  createdAt        DateTime @default(now())
+
+  user    User    @relation(fields: [userId], references: [id], onDelete: Cascade)
+  expense Expense @relation(fields: [expenseId], references: [id], onDelete: Cascade)
+
+  @@index([userId, paidAt(sort: Desc)])
+  @@index([expenseId, billingCycleDate])
+  @@map("payments")
+}
+
+model NotificationLog {
+  id             String             @id @default(cuid())
+  userId         String
+  expenseId      String
+  reminderRuleId String?
+  idempotencyKey String             @unique
+  channel        ReminderChannel    @default(IN_APP)
+  status         NotificationStatus @default(QUEUED)
+  scheduledFor   DateTime
+  sentAt         DateTime?
+  attempts       Int                @default(0)
+  maxAttempts    Int                @default(5)
+  nextRetryAt    DateTime?
+  title          String
+  message        String
+  errorMessage   String?
+  workerMode     String             @default("fallback")
+  createdAt      DateTime           @default(now())
+  updatedAt      DateTime           @updatedAt
+
+  user         User          @relation(fields: [userId], references: [id], onDelete: Cascade)
+  expense      Expense       @relation(fields: [expenseId], references: [id], onDelete: Cascade)
+  reminderRule ReminderRule? @relation(fields: [reminderRuleId], references: [id], onDelete: SetNull)
+
+  @@index([userId, createdAt(sort: Desc)])
+  @@index([status, nextRetryAt])
+  @@index([expenseId])
+  @@map("notification_logs")
+}
