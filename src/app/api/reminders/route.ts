@@ -29,29 +29,31 @@ export async function GET(req: NextRequest) {
 
     const skip = (query.page - 1) * query.limit;
 
-    const [total, items] = await Promise.all([
-      prisma.reminderRule.count({ where }),
-      prisma.reminderRule.findMany({
-        where,
-        include: {
-          expense: {
-            select: {
-              id: true,
-              title: true,
-              amount: true,
-              category: true,
-              recipient: true,
-              dueDate: true,
-              recurrence: true,
-              status: true,
-            },
+    const items = await prisma.reminderRule.findMany({
+      where,
+      include: {
+        expense: {
+          select: {
+            id: true,
+            title: true,
+            amount: true,
+            category: true,
+            recipient: true,
+            dueDate: true,
+            recurrence: true,
+            status: true,
           },
         },
-        orderBy: [{ isActive: "desc" }, { nextTriggerAt: "asc" }],
-        skip,
-        take: query.limit,
-      }),
-    ]);
+      },
+      orderBy: [{ isActive: "desc" }, { nextTriggerAt: "asc" }],
+      skip,
+      take: query.limit,
+    });
+
+    const total =
+      query.page === 1 && items.length < query.limit
+        ? items.length
+        : await prisma.reminderRule.count({ where });
 
     return paginated(
       items.map((r) => ({

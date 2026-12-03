@@ -1,4 +1,4 @@
-import type { ExpenseCategory, NotificationStatus } from "@prisma/client";
+import type { ExpenseCategory, NotificationStatus, ReminderChannel } from "@prisma/client";
 import type { ComputedExpenseStatus } from "@/lib/date-utils";
 import { CATEGORY_MAP } from "@/lib/constants";
 
@@ -46,9 +46,20 @@ export function CategoryBadge({ category }: { category: ExpenseCategory }) {
   );
 }
 
-export function NotificationStatusBadge({ status }: { status: NotificationStatus }) {
+export function NotificationStatusBadge({
+  status,
+  channel,
+}: {
+  status: NotificationStatus;
+  channel?: ReminderChannel;
+}) {
+  const isSimulatedExternal =
+    status === "SENT" && (channel === "EMAIL" || channel === "WEBHOOK");
+
   const styles: Record<NotificationStatus, string> = {
-    SENT: "bg-emerald-50 text-emerald-700 border-emerald-200",
+    SENT: isSimulatedExternal
+      ? "bg-slate-100 text-slate-700 border-slate-200"
+      : "bg-emerald-50 text-emerald-700 border-emerald-200",
     QUEUED: "bg-sky-50 text-sky-700 border-sky-200",
     PROCESSING: "bg-indigo-50 text-indigo-700 border-indigo-200",
     FAILED: "bg-amber-50 text-amber-700 border-amber-200",
@@ -56,7 +67,7 @@ export function NotificationStatusBadge({ status }: { status: NotificationStatus
   };
 
   const labels: Record<NotificationStatus, string> = {
-    SENT: "Sent",
+    SENT: isSimulatedExternal ? "Logged (No Provider)" : "Delivered (In-App)",
     QUEUED: "Queued",
     PROCESSING: "Processing",
     FAILED: "Retrying",

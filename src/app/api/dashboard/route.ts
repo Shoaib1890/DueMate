@@ -19,76 +19,80 @@ export async function GET() {
     const monthStartUtc = DateTime.fromJSDate(now, { zone: tz }).startOf("month").toUTC().toJSDate();
     const monthEndUtc = DateTime.fromJSDate(now, { zone: tz }).endOf("month").toUTC().toJSDate();
 
-    const [expenses, thisMonthPayments, recentPayments, upcomingRules, recentLogs] =
-      await Promise.all([
-        prisma.expense.findMany({
-          where: { userId: user.id },
-          include: {
-            reminderRules: {
-              orderBy: { daysBefore: "desc" },
-            },
-            _count: {
-              select: { payments: true, reminderRules: true },
-            },
+    // Sequential lightweight queries prevent connection-pool spikes in serverless runtimes.
+    // Upcoming reminder rules are derived from `expenses.reminderRules`, avoiding an extra query.
+    const expenses = await prisma.expense.findMany({
+      where: { userId: user.id },
+      include: {
+        reminderRules: {
+          orderBy: { daysBefore: "desc" },
+        },
+        _count: {
+          select: { payments: true, reminderRules: true },
+        },
+      },
+      orderBy: { dueDate: "asc" },
+    });
+
+    const thisMonthPayments = await prisma.payment.findMany({
+      where: {
+        userId: user.id,
+        paidAt: { gte: monthStartUtc, lte: monthEndUtc },
+      },
+      select: { amount: true },
+    });
+
+    const recentPayments = await prisma.payment.findMany({
+      where: { userId: user.id },
+      include: {
+        expense: {
+          select: {
+            id: true,
+            title: true,
+            category: true,
+            recipient: true,
+            recurrence: true,
           },
-          orderBy: { dueDate: "asc" },
-        }),
-        prisma.payment.findMany({
-          where: {
-            userId: user.id,
-            paidAt: { gte: monthStartUtc, lte: monthEndUtc },
-          },
-          select: { amount: true },
-        }),
-        prisma.payment.findMany({
-          where: { userId: user.id },
-          include: {
+        },
+      },
+      orderBy: { paidAt: "desc" },
+      take: 6,
+    });
+
+    const recentLogs = await prisma.notificationLog.findMany({
+      where: { userId: user.id },
+      include: {
+        expense: {
+          select: { id: true, title: true, recipient: true, category: true },
+        },
+      },
+      orderBy: { createdAt: "desc" },
+      take: 5,
+    });
+
+    const upcomingRules = expenses
+      .filter((e) => e.status === "ACTIVE")
+      .flatMap((e) =>
+        e.reminderRules
+          .filter((r) => r.isActive && r.nextTriggerAt !== null)
+          .map((r) => ({
+            ...r,
             expense: {
-              select: {
-                id: true,
-                title: true,
-                category: true,
-                recipient: true,
-                recurrence: true,
-              },
+              id: e.id,
+              title: e.title,
+              amount: e.amount,
+              recipient: e.recipient,
+              category: e.category,
+              dueDate: e.dueDate,
             },
-          },
-          orderBy: { paidAt: "desc" },
-          take: 6,
-        }),
-        prisma.reminderRule.findMany({
-          where: {
-            userId: user.id,
-            isActive: true,
-            nextTriggerAt: { not: null },
-            expense: { status: "ACTIVE" },
-          },
-          include: {
-            expense: {
-              select: {
-                id: true,
-                title: true,
-                amount: true,
-                recipient: true,
-                category: true,
-                dueDate: true,
-              },
-            },
-          },
-          orderBy: { nextTriggerAt: "asc" },
-          take: 8,
-        }),
-        prisma.notificationLog.findMany({
-          where: { userId: user.id },
-          include: {
-            expense: {
-              select: { id: true, title: true, recipient: true, category: true },
-            },
-          },
-          orderBy: { createdAt: "desc" },
-          take: 5,
-        }),
-      ]);
+          }))
+      )
+      .sort(
+        (a, b) =>
+          (a.nextTriggerAt?.getTime() ?? Number.MAX_SAFE_INTEGER) -
+          (b.nextTriggerAt?.getTime() ?? Number.MAX_SAFE_INTEGER)
+      )
+      .slice(0, 8);
 
     const serializedExpenses = expenses.map((e) => serializeExpense(e, tz, now));
 

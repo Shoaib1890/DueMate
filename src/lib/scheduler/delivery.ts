@@ -17,11 +17,11 @@ function computeNextRetryAt(attempts: number): Date {
 
 /**
  * Executes delivery for a single NotificationLog with strict idempotency and retry tracking.
- * Used identically by both the production BullMQ worker and the local PostgreSQL fallback processor.
+ * Used identically by both the PostgreSQL scheduler processor and the optional BullMQ worker.
  */
 export async function deliverNotificationLog(
   notificationLogId: string,
-  workerMode: "bullmq" | "fallback"
+  workerMode: "bullmq" | "postgres" | "fallback"
 ): Promise<DeliveryResult> {
   const log = await prisma.notificationLog.findUnique({
     where: { id: notificationLogId },

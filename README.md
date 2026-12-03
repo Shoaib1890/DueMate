@@ -131,20 +131,26 @@ Without Redis (Development Fallback Mode), you can trigger a real sweep directly
 
 ## Production Deployment
 
-DueMate consists of **two distinct runtime classes** that should be deployed separately in production:
+### Default Mode: PostgreSQL Scheduler on Vercel + Neon (No Redis Required)
 
-1. **Web & REST API (`next start` / Serverless)**: Stateless HTTP frontend and API routes. Can be hosted on **Vercel**, **Railway**, **Render**, **Fly.io**, or Docker/ECS.
-2. **Persistent Background Workers (`worker:scheduler` & `worker:notifications`)**: Long-lived Node.js processes connected to PostgreSQL and Redis/BullMQ. **Serverless platforms such as Vercel cannot host persistent BullMQ workers** due to execution timeouts and ephemeral lifecycles.
+By default (`SCHEDULER_MODE=postgres`, or when `SCHEDULER_MODE` is unset), DueMate runs completely on **Vercel + Neon PostgreSQL** with **zero Redis or Railway dependency**:
 
-### Recommended Production Topology
+- The centralized reminder sweep (`src/lib/scheduler/engine.ts`) queries due `reminder_rules` using the composite `(isActive, nextTriggerAt)` index, writes idempotent `notification_logs`, advances recurring trigger timestamps, and processes deliveries + exponential-backoff retries directly in PostgreSQL.
+- **Automated sweeps via Vercel Cron**: [vercel.json](./vercel.json) configures a daily Vercel Cron job (`0 3 * * *`, compatible with Vercel Hobby & Pro plans) that calls `GET /api/scheduler/run`. When `CRON_SECRET` is configured in Vercel Environment Variables, Vercel automatically attaches `Authorization: Bearer <CRON_SECRET>`, which is verified using constant-time comparison. *(Vercel Pro users can increase frequency, e.g., `*/15 * * * *`, or point an external cron service to `POST /api/scheduler/run`.)*
+- Users can also trigger an immediate user-scoped sweep anytime from the **Reminders** page (**Run Reminder Sweep**).
 
-| Component | Recommended Host | Start / Release Command |
+### Optional Future Scale-Out: Redis + BullMQ Mode (`SCHEDULER_MODE=bullmq`)
+
+The full Redis + BullMQ implementation (`src/lib/queue/`, `src/workers/`) is retained as an opt-in scale-out option. To enable it later:
+1. Provision a managed Redis instance and set `SCHEDULER_MODE=bullmq` + `REDIS_URL` on Vercel and your worker services.
+2. Deploy `npm run worker:scheduler` and `npm run worker:notifications` as persistent background services on Railway, Render, Fly.io, or ECS (build command: `npm run db:generate`).
+
+| Component | Default Mode (`postgres`) | Optional Scale-Out (`bullmq`) |
 | --- | --- | --- |
-| **PostgreSQL 15+** | Neon, Supabase, AWS RDS, or Railway Postgres | Release phase: `npm run db:migrate:deploy` |
-| **Redis 7+ (AOF enabled)** | Upstash, Redis Cloud, Railway Redis, or ElastiCache | Managed service (`REDIS_URL`) |
-| **Next.js Web + API** | Vercel, Railway, Render, or Fly.io | Build: `npm run build` · Start: `npm run start` |
-| **Centralized Scheduler** | Railway / Render / Fly.io / ECS background service *(or Cron calling `POST /api/scheduler/run`)* | `npm run worker:scheduler` |
-| **BullMQ Notification Worker** | Railway / Render / Fly.io / ECS background service (horizontally scalable) | `npm run worker:notifications` |
+| **PostgreSQL 15+** | Neon PostgreSQL (`npm run db:migrate:deploy`) | Same |
+| **Next.js Web + API** | Vercel (`npm run build`) | Vercel + `SCHEDULER_MODE=bullmq` + `REDIS_URL` |
+| **Scheduler Trigger** | Vercel Cron (`vercel.json` → `GET /api/scheduler/run`) + manual UI trigger | Persistent `npm run worker:scheduler` (or Vercel Cron) |
+| **Notification Delivery** | PostgreSQL idempotent queue processor (built-in) | Persistent `npm run worker:notifications` + Redis (`duemate-reminders` + DLQ) |
 
 ### Production Database Migrations (Neon PostgreSQL)
 DueMate's Prisma schema (`prisma/schema.prisma`) configures both:
@@ -164,9 +170,10 @@ npm run db:migrate:status   # verifies all migrations are applied
 | `DATABASE_URL` | Web, Workers | **Yes** | Neon **pooled** PostgreSQL URL (`-pooler` host, `?sslmode=require`) |
 | `DIRECT_URL` | Migrations (`prisma migrate deploy`) | **Yes** | Neon **direct** (non-pooled) PostgreSQL URL (`?sslmode=require`). Set equal to `DATABASE_URL` in local dev. |
 | `JWT_SECRET` | Web & Edge Middleware | **Yes** | Random HS256 secret (≥ 32 chars). Generate with `openssl rand -base64 48`. Production fails closed if missing. |
-| `REDIS_URL` | Web (enqueue/health), Workers | **Recommended** | Redis connection string for BullMQ. If omitted, app falls back to PostgreSQL queue mode. |
-| `CRON_SECRET` | Web (`/api/scheduler/run`) | Optional | Random Bearer token (`openssl rand -hex 32`) if using external Cron instead of `worker:scheduler`. |
-| `SCHEDULER_INTERVAL_MS` | Scheduler Worker | Optional | Sweep cadence in ms (default `60000`). |
+| `CRON_SECRET` | Web (`/api/scheduler/run`) | **Recommended** | Random Bearer token (`openssl rand -hex 32`) used automatically by Vercel Cron (`vercel.json`). Never expose to the frontend. |
+| `SCHEDULER_MODE` | Web, Workers | Optional | `"postgres"` (default) or `"bullmq"` (explicitly enables Redis/BullMQ). |
+| `REDIS_URL` | Web, Workers | Only if `SCHEDULER_MODE=bullmq` | Ignored in default PostgreSQL mode; never parsed or connected unless `SCHEDULER_MODE=bullmq`. |
+| `SCHEDULER_INTERVAL_MS` | Scheduler Worker | Optional | Sweep cadence in ms when running standalone `worker:scheduler` (default `60000`). |
 | `WORKER_CONCURRENCY` | Notification Worker | Optional | Parallel BullMQ jobs per worker replica (default `20`). |
 | `NEXT_PUBLIC_SHOW_DEMO_LOGIN` | Web | Optional | Set to `"false"` in live production to hide the seeded demo autofill banner on `/login`. |
 | `NODE_ENV` | All | **Yes** | `production` (enables `Secure` cookies and strict `JWT_SECRET` enforcement). |

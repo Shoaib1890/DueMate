@@ -8,29 +8,34 @@ export async function GET() {
     const user = await requireAuthUser();
     const now = new Date();
 
-    const [runtime, dueNowCount, activeRulesCount, logCounts] = await Promise.all([
-      getQueueRuntimeStatus(),
-      prisma.reminderRule.count({
-        where: {
-          userId: user.id,
-          isActive: true,
-          nextTriggerAt: { lte: now },
-          expense: { status: "ACTIVE" },
-        },
-      }),
-      prisma.reminderRule.count({
-        where: {
-          userId: user.id,
-          isActive: true,
-          expense: { status: "ACTIVE" },
-        },
-      }),
-      prisma.notificationLog.groupBy({
-        by: ["status"],
-        where: { userId: user.id },
-        _count: { _all: true },
-      }),
-    ]);
+    // Runtime status never touches Redis in default PostgreSQL mode
+    const runtime = await getQueueRuntimeStatus();
+
+    // Single lightweight query to compute both activeRulesCount and dueNowCount
+    const activeRules = await prisma.reminderRule.findMany({
+      where: {
+        userId: user.id,
+        isActive: true,
+        expense: { status: "ACTIVE" },
+      },
+      select: { nextTriggerAt: true },
+    });
+
+    const activeRulesCount = activeRules.length;
+    const nowMs = now.getTime();
+    let dueNowCount = 0;
+    for (const rule of activeRules) {
+      if (rule.nextTriggerAt && rule.nextTriggerAt.getTime() <= nowMs) {
+        dueNowCount++;
+      }
+    }
+
+    // Sequential aggregation avoids bursting multiple concurrent pool slots per request
+    const logCounts = await prisma.notificationLog.groupBy({
+      by: ["status"],
+      where: { userId: user.id },
+      _count: { _all: true },
+    });
 
     const deliveryStats = {
       QUEUED: 0,

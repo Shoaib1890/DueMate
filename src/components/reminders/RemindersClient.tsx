@@ -12,6 +12,7 @@ import {
   Activity,
   ToggleLeft,
   ToggleRight,
+  RefreshCw,
 } from "lucide-react";
 import type { ExpenseCategory, ReminderChannel } from "@prisma/client";
 import { apiRequest, ApiClientError } from "@/lib/api-client";
@@ -46,7 +47,9 @@ interface ReminderWithExpense extends SerializedReminderRule {
 
 interface SchedulerStatusData {
   runtime: {
-    mode: "bullmq" | "fallback";
+    mode: "bullmq" | "postgres";
+    configuredMode: "bullmq" | "postgres";
+    label: string;
     redisConfigured: boolean;
     redisConnected: boolean;
     reason: string;
@@ -65,7 +68,8 @@ interface SchedulerStatusData {
 
 interface SweepResultData {
   scope: string;
-  mode: "bullmq" | "fallback";
+  mode: "bullmq" | "postgres";
+  label?: string;
   sweptRules: number;
   enqueuedCount: number;
   skippedDuplicates: number;
@@ -98,23 +102,53 @@ export function RemindersClient() {
 
   const loadAll = useCallback(async () => {
     setError(null);
+    const warnings: string[] = [];
+
     try {
-      const [remRes, logRes, statusRes, expRes] = await Promise.all([
-        apiRequest<ReminderWithExpense[]>("/api/reminders?limit=50"),
-        apiRequest<SerializedNotificationLog[]>("/api/notifications?limit=25"),
+      // Load in two light pairs to avoid bursting serverless DB connection pools
+      const [statusResult, remResult] = await Promise.allSettled([
         apiRequest<SchedulerStatusData>("/api/scheduler/status"),
+        apiRequest<ReminderWithExpense[]>("/api/reminders?limit=50"),
+      ]);
+
+      if (statusResult.status === "fulfilled") {
+        setSchedulerStatus(statusResult.value.data);
+      } else {
+        warnings.push("scheduler status");
+      }
+
+      if (remResult.status === "fulfilled") {
+        setReminders(remResult.value.data);
+      } else {
+        warnings.push("reminder rules");
+      }
+
+      const [logResult, expResult] = await Promise.allSettled([
+        apiRequest<SerializedNotificationLog[]>("/api/notifications?limit=25"),
         apiRequest<SerializedExpense[]>("/api/expenses?limit=100&status=ALL"),
       ]);
-      setReminders(remRes.data);
-      setLogs(logRes.data);
-      setSchedulerStatus(statusRes.data);
-      const activeExps = expRes.data.filter((e) => e.status === "ACTIVE");
-      setExpenses(activeExps);
-      if (activeExps.length > 0) {
-        setSelectedExpenseId((prev) => prev || activeExps[0].id);
+
+      if (logResult.status === "fulfilled") {
+        setLogs(logResult.value.data);
+      } else {
+        warnings.push("delivery logs");
       }
-    } catch (err) {
-      setError(err instanceof Error ? err.message : "Failed to load reminders.");
+
+      if (expResult.status === "fulfilled") {
+        const activeExps = expResult.value.data.filter((e) => e.status === "ACTIVE");
+        setExpenses(activeExps);
+        if (activeExps.length > 0) {
+          setSelectedExpenseId((prev) => prev || activeExps[0].id);
+        }
+      } else {
+        warnings.push("expenses list");
+      }
+
+      if (warnings.length > 0) {
+        setError(
+          `Some sections could not be loaded right now (${warnings.join(", ")}). Please retry in a moment.`
+        );
+      }
     } finally {
       setLoading(false);
     }
@@ -231,8 +265,16 @@ export function RemindersClient() {
       </div>
 
       {error && (
-        <div className="rounded-xl border border-rose-200 bg-rose-50 px-4 py-3 text-sm text-rose-700">
-          {error}
+        <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-800">
+          <span>{error}</span>
+          <button
+            type="button"
+            onClick={() => void loadAll()}
+            className="inline-flex items-center gap-1.5 rounded-lg bg-white px-3 py-1.5 text-xs font-semibold text-amber-800 ring-1 ring-amber-200 transition hover:bg-amber-100/60"
+          >
+            <RefreshCw className="h-3.5 w-3.5" />
+            Retry
+          </button>
         </div>
       )}
 
@@ -241,13 +283,7 @@ export function RemindersClient() {
         <div className="rounded-2xl border border-slate-200/90 bg-white p-5 shadow-2xs">
           <div className="flex flex-col gap-4 lg:flex-row lg:items-center lg:justify-between">
             <div className="flex items-start gap-3.5">
-              <div
-                className={`flex h-10 w-10 shrink-0 items-center justify-center rounded-xl ${
-                  schedulerStatus.runtime.mode === "bullmq"
-                    ? "bg-emerald-100 text-emerald-700"
-                    : "bg-amber-50 text-amber-700"
-                }`}
-              >
+              <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-emerald-50 text-emerald-700">
                 <Server className="h-5 w-5" />
               </div>
               <div>
@@ -255,16 +291,11 @@ export function RemindersClient() {
                   <h2 className="text-sm font-semibold text-slate-900">
                     Centralized Scheduler Engine
                   </h2>
-                  <span
-                    className={`rounded-full px-2.5 py-0.5 text-[11px] font-semibold ${
-                      schedulerStatus.runtime.mode === "bullmq"
-                        ? "bg-emerald-100 text-emerald-800"
-                        : "bg-amber-100 text-amber-800"
-                    }`}
-                  >
-                    {schedulerStatus.runtime.mode === "bullmq"
-                      ? "Production Mode · Redis + BullMQ"
-                      : "Development Fallback · PostgreSQL Queue"}
+                  <span className="rounded-full bg-emerald-100 px-2.5 py-0.5 text-[11px] font-semibold text-emerald-800">
+                    {schedulerStatus.runtime.label ||
+                      (schedulerStatus.runtime.mode === "bullmq"
+                        ? "Redis + BullMQ Scheduler — Active"
+                        : "PostgreSQL Scheduler — Active")}
                   </span>
                 </div>
                 <p className="mt-1 text-xs text-slate-500">
@@ -438,15 +469,15 @@ export function RemindersClient() {
 
       {/* Notification Delivery Logs */}
       <section className="overflow-hidden rounded-2xl border border-slate-200/90 bg-white shadow-2xs">
-        <div className="flex items-center justify-between border-b border-slate-100 px-5 py-4">
+        <div className="flex flex-col gap-1 border-b border-slate-100 px-5 py-4 sm:flex-row sm:items-center sm:justify-between">
           <div className="flex items-center gap-2">
             <Activity className="h-4.5 w-4.5 text-emerald-600" />
             <h2 className="text-base font-semibold text-slate-900">
               Notification Delivery Logs ({logs.length})
             </h2>
           </div>
-          <span className="text-xs text-slate-400">
-            Idempotent &amp; retry-tracked
+          <span className="text-xs text-slate-500">
+            In-app alerts delivered live; email/webhook entries are log-only without an external provider.
           </span>
         </div>
 
@@ -479,7 +510,12 @@ export function RemindersClient() {
                       <p className="mt-0.5 text-xs text-slate-500">{log.message}</p>
                     </td>
                     <td className="px-4 py-3.5">
-                      <NotificationStatusBadge status={log.status} />
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <NotificationStatusBadge status={log.status} channel={log.channel} />
+                        <span className="rounded bg-slate-100 px-1.5 py-0.5 text-[10px] font-medium text-slate-600">
+                          {log.channel.replace("_", "-")}
+                        </span>
+                      </div>
                     </td>
                     <td className="px-4 py-3.5 font-mono text-xs text-slate-700">
                       {log.attempts}/{log.maxAttempts}

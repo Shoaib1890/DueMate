@@ -6,12 +6,16 @@ import {
   computeNextTriggerAfterFire,
   formatDateOnlyUtc,
 } from "@/lib/date-utils";
-import { getQueueRuntimeStatus } from "@/lib/queue/connection";
+import {
+  getQueueRuntimeStatus,
+  type ActiveSchedulerMode,
+} from "@/lib/queue/connection";
 import { enqueueReminderJob } from "@/lib/queue/bullmq";
 import { deliverNotificationLog } from "@/lib/scheduler/delivery";
 
 export interface SchedulerSweepSummary {
-  mode: "bullmq" | "fallback";
+  mode: ActiveSchedulerMode;
+  label: string;
   reason: string;
   sweptRules: number;
   enqueuedCount: number;
@@ -192,12 +196,12 @@ export async function runCentralizedReminderSweep(options?: {
           });
         } catch (enqueueErr) {
           console.error(
-            "[DueMate Scheduler] BullMQ enqueue failed, leaving queued for fallback:",
+            "[DueMate Scheduler] BullMQ enqueue failed, leaving queued for PostgreSQL processor:",
             enqueueErr
           );
           await prisma.notificationLog.update({
             where: { id: notificationLogId },
-            data: { workerMode: "fallback" },
+            data: { workerMode: "postgres" },
           });
         }
       }
@@ -208,9 +212,9 @@ export async function runCentralizedReminderSweep(options?: {
     }
   }
 
-  // When running in development fallback mode (or if any fallback logs are due for retry),
+  // In default PostgreSQL mode (or when BullMQ falls back to PostgreSQL),
   // process QUEUED and retryable FAILED logs immediately in bounded batches.
-  if (runtime.mode === "fallback") {
+  if (runtime.mode === "postgres") {
     const fallbackResult = await processFallbackNotificationQueue({
       now,
       batchSize: 100,
@@ -223,6 +227,7 @@ export async function runCentralizedReminderSweep(options?: {
 
   return {
     mode: runtime.mode,
+    label: runtime.label,
     reason: runtime.reason,
     sweptRules,
     enqueuedCount,
@@ -236,7 +241,7 @@ export async function runCentralizedReminderSweep(options?: {
 }
 
 /**
- * PostgreSQL-backed fallback processor for environments without Redis/BullMQ.
+ * PostgreSQL-backed notification processor (default mode, and fallback when BullMQ is unavailable).
  * Handles initial delivery and exponential-backoff retries.
  */
 export async function processFallbackNotificationQueue(options?: {
@@ -270,7 +275,7 @@ export async function processFallbackNotificationQueue(options?: {
     if (log.status === NotificationStatus.FAILED) {
       retriedCount++;
     }
-    const result = await deliverNotificationLog(log.id, "fallback");
+    const result = await deliverNotificationLog(log.id, "postgres");
     if (result.status === "SENT") {
       deliveredCount++;
     } else if (result.status === "FAILED" || result.status === "DEAD_LETTER") {

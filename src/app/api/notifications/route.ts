@@ -24,20 +24,22 @@ export async function GET(req: NextRequest) {
 
     const skip = (query.page - 1) * query.limit;
 
-    const [total, items] = await Promise.all([
-      prisma.notificationLog.count({ where }),
-      prisma.notificationLog.findMany({
-        where,
-        include: {
-          expense: {
-            select: { id: true, title: true, recipient: true, category: true },
-          },
+    const items = await prisma.notificationLog.findMany({
+      where,
+      include: {
+        expense: {
+          select: { id: true, title: true, recipient: true, category: true },
         },
-        orderBy: { createdAt: "desc" },
-        skip,
-        take: query.limit,
-      }),
-    ]);
+      },
+      orderBy: { createdAt: "desc" },
+      skip,
+      take: query.limit,
+    });
+
+    const total =
+      query.page === 1 && items.length < query.limit
+        ? items.length
+        : await prisma.notificationLog.count({ where });
 
     return paginated(items.map(serializeNotificationLog), {
       page: query.page,

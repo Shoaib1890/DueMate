@@ -3,6 +3,7 @@ import {
   closeRedisConnection,
   closeSharedRedisConnection,
   createWorkerRedisConnection,
+  isBullMqEnabled,
 } from "../lib/queue/connection";
 import { closeBullMqQueues } from "../lib/queue/bullmq";
 import { runCentralizedReminderSweep } from "../lib/scheduler/engine";
@@ -61,8 +62,8 @@ async function main() {
     `[DueMate Scheduler] Starting centralized reminder scheduler (interval=${INTERVAL_MS}ms). No per-user timers are created.`
   );
 
-  // Dedicated persistent Redis connection for distributed leader locking (null when REDIS_URL unset)
-  lockRedis = createWorkerRedisConnection("scheduler-lock");
+  // Only connect to Redis for distributed leader locking when BullMQ mode is explicitly enabled
+  lockRedis = isBullMqEnabled() ? createWorkerRedisConnection("scheduler-lock") : null;
 
   await executeSweepTick();
   const timer = setInterval(() => {

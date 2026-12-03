@@ -30,26 +30,28 @@ export async function GET(req: NextRequest) {
 
     const skip = (query.page - 1) * query.limit;
 
-    const [total, items] = await Promise.all([
-      prisma.payment.count({ where }),
-      prisma.payment.findMany({
-        where,
-        include: {
-          expense: {
-            select: {
-              id: true,
-              title: true,
-              category: true,
-              recipient: true,
-              recurrence: true,
-            },
+    const items = await prisma.payment.findMany({
+      where,
+      include: {
+        expense: {
+          select: {
+            id: true,
+            title: true,
+            category: true,
+            recipient: true,
+            recurrence: true,
           },
         },
-        orderBy: { paidAt: "desc" },
-        skip,
-        take: query.limit,
-      }),
-    ]);
+      },
+      orderBy: { paidAt: "desc" },
+      skip,
+      take: query.limit,
+    });
+
+    const total =
+      query.page === 1 && items.length < query.limit
+        ? items.length
+        : await prisma.payment.count({ where });
 
     return paginated(items.map(serializePayment), {
       page: query.page,

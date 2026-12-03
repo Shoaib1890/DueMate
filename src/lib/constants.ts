@@ -85,8 +85,8 @@ export const RECURRENCE_OPTIONS: { value: RecurrenceType; label: string }[] = [
 
 export const REMINDER_CHANNEL_OPTIONS: { value: ReminderChannel; label: string }[] = [
   { value: "IN_APP", label: "In-App Alert" },
-  { value: "EMAIL", label: "Email" },
-  { value: "WEBHOOK", label: "Webhook" },
+  { value: "EMAIL", label: "Email (Log Only)" },
+  { value: "WEBHOOK", label: "Webhook (Log Only)" },
 ];
 
 export const REMINDER_INTERVAL_PRESETS = [

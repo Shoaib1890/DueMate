@@ -19,12 +19,39 @@ function isValidCronBearer(authHeader: string | null, expectedSecret: string | u
 }
 
 /**
+ * Vercel Cron endpoint (`GET /api/scheduler/run`).
+ * Vercel Cron automatically sends `Authorization: Bearer <CRON_SECRET>` when `CRON_SECRET`
+ * is set in Vercel project environment variables. Strictly requires a valid Bearer token.
+ */
+export async function GET(req: NextRequest) {
+  try {
+    const isCronAuthorized = isValidCronBearer(
+      req.headers.get("authorization"),
+      process.env.CRON_SECRET
+    );
+
+    if (!isCronAuthorized) {
+      throw new HttpError(
+        401,
+        "UNAUTHORIZED",
+        "A valid CRON_SECRET bearer token is required for scheduled cron sweeps."
+      );
+    }
+
+    const summary = await runCentralizedReminderSweep();
+    return ok({ scope: "global", ...summary });
+  } catch (err) {
+    return handleApiError(err);
+  }
+}
+
+/**
  * Triggers a centralized reminder sweep.
  *
  * Authorization modes:
  * 1. System / Cron trigger: `Authorization: Bearer <CRON_SECRET>` -> sweeps all users globally.
  * 2. Authenticated user session -> sweeps due reminders scoped to the authenticated user
- *    (useful for testing and immediate verification in development).
+ *    (used by the Reminders page "Run Reminder Sweep" action).
  */
 export async function POST(req: NextRequest) {
   try {

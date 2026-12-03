@@ -101,6 +101,21 @@ export function handleApiError(err: unknown) {
     if (err.code === "P2023") {
       return apiError(400, "INVALID_ID", "Invalid record identifier format.");
     }
+    if (err.code === "P2024") {
+      return apiError(
+        503,
+        "DATABASE_BUSY",
+        "The database connection pool is temporarily busy. Please retry in a moment."
+      );
+    }
+  }
+
+  if (err instanceof Prisma.PrismaClientInitializationError) {
+    return apiError(
+      503,
+      "DATABASE_UNAVAILABLE",
+      "Unable to reach the database right now. Please retry in a moment."
+    );
   }
 
   console.error("[DueMate API Error]", err);
