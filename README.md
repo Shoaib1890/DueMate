@@ -146,10 +146,14 @@ DueMate consists of **two distinct runtime classes** that should be deployed sep
 | **Centralized Scheduler** | Railway / Render / Fly.io / ECS background service *(or Cron calling `POST /api/scheduler/run`)* | `npm run worker:scheduler` |
 | **BullMQ Notification Worker** | Railway / Render / Fly.io / ECS background service (horizontally scalable) | `npm run worker:notifications` |
 
-### Production Database Migrations
-Never run `prisma migrate dev` or `prisma db push` in production. Apply versioned SQL migrations from `prisma/migrations/` during CI/CD or your platform's release phase:
+### Production Database Migrations (Neon PostgreSQL)
+DueMate's Prisma schema (`prisma/schema.prisma`) configures both:
+- `DATABASE_URL` — **pooled** Neon connection (`-pooler` hostname with `?sslmode=require`) for runtime queries in Next.js and workers.
+- `DIRECT_URL` — **direct** (non-pooled) Neon connection (same database without `-pooler`, with `?sslmode=require`) so Prisma Migrate can safely acquire PostgreSQL advisory locks.
+
+Never run `prisma migrate dev`, `prisma db push`, or `npm run db:seed` against production. Apply versioned SQL migrations from `prisma/migrations/` during CI/CD or your platform's release phase:
 ```bash
-npm run db:migrate:deploy   # runs: prisma migrate deploy
+npm run db:migrate:deploy   # runs: prisma migrate deploy (uses DIRECT_URL)
 npm run db:migrate:status   # verifies all migrations are applied
 ```
 
@@ -157,7 +161,8 @@ npm run db:migrate:status   # verifies all migrations are applied
 
 | Variable | Scope | Required in Prod | Description |
 | --- | --- | --- | --- |
-| `DATABASE_URL` | Web, Migrations, Workers | **Yes** | PostgreSQL connection string (use pooled URL + `sslmode=require` as required by host) |
+| `DATABASE_URL` | Web, Workers | **Yes** | Neon **pooled** PostgreSQL URL (`-pooler` host, `?sslmode=require`) |
+| `DIRECT_URL` | Migrations (`prisma migrate deploy`) | **Yes** | Neon **direct** (non-pooled) PostgreSQL URL (`?sslmode=require`). Set equal to `DATABASE_URL` in local dev. |
 | `JWT_SECRET` | Web & Edge Middleware | **Yes** | Random HS256 secret (≥ 32 chars). Generate with `openssl rand -base64 48`. Production fails closed if missing. |
 | `REDIS_URL` | Web (enqueue/health), Workers | **Recommended** | Redis connection string for BullMQ. If omitted, app falls back to PostgreSQL queue mode. |
 | `CRON_SECRET` | Web (`/api/scheduler/run`) | Optional | Random Bearer token (`openssl rand -hex 32`) if using external Cron instead of `worker:scheduler`. |
