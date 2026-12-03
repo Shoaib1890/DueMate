@@ -1,4 +1,10 @@
-import { getRedisConnection } from "../lib/queue/connection";
+import type IORedis from "ioredis";
+import {
+  closeRedisConnection,
+  closeSharedRedisConnection,
+  createWorkerRedisConnection,
+} from "../lib/queue/connection";
+import { closeBullMqQueues } from "../lib/queue/bullmq";
 import { runCentralizedReminderSweep } from "../lib/scheduler/engine";
 import { prisma } from "../lib/prisma";
 
@@ -7,22 +13,26 @@ const LOCK_KEY = "duemate:centralized-scheduler:lock";
 const LOCK_TTL_MS = Math.max(10_000, INTERVAL_MS - 5_000);
 
 let isTickRunning = false;
+let isShuttingDown = false;
+let lockRedis: IORedis | null = null;
 
 async function executeSweepTick() {
-  if (isTickRunning) {
+  if (isTickRunning || isShuttingDown) {
     return;
   }
   isTickRunning = true;
 
   try {
-    const redis = getRedisConnection();
-    if (redis) {
+    if (lockRedis) {
       try {
-        if (redis.status === "wait") {
-          await redis.connect();
-        }
         // Distributed leader lock prevents overlapping sweeps when running multiple scheduler replicas
-        const acquired = await redis.set(LOCK_KEY, process.pid.toString(), "PX", LOCK_TTL_MS, "NX");
+        const acquired = await lockRedis.set(
+          LOCK_KEY,
+          process.pid.toString(),
+          "PX",
+          LOCK_TTL_MS,
+          "NX"
+        );
         if (!acquired) {
           console.info("[DueMate Scheduler] Lock held by another replica; skipping tick.");
           return;
@@ -51,20 +61,41 @@ async function main() {
     `[DueMate Scheduler] Starting centralized reminder scheduler (interval=${INTERVAL_MS}ms). No per-user timers are created.`
   );
 
+  // Dedicated persistent Redis connection for distributed leader locking (null when REDIS_URL unset)
+  lockRedis = createWorkerRedisConnection("scheduler-lock");
+
   await executeSweepTick();
   const timer = setInterval(() => {
     void executeSweepTick();
   }, INTERVAL_MS);
 
-  const shutdown = async () => {
-    console.info("[DueMate Scheduler] Shutting down...");
+  const shutdown = async (signal: string) => {
+    if (isShuttingDown) return;
+    isShuttingDown = true;
+
+    console.info(`[DueMate Scheduler] Received ${signal}; shutting down gracefully...`);
     clearInterval(timer);
-    await prisma.$disconnect();
+
+    // Allow an in-flight sweep tick a short window to complete cleanly
+    const waitStarted = Date.now();
+    while (isTickRunning && Date.now() - waitStarted < 5000) {
+      await new Promise((resolve) => setTimeout(resolve, 100));
+    }
+
+    try {
+      await closeBullMqQueues();
+      await closeRedisConnection(lockRedis);
+      await closeSharedRedisConnection();
+      await prisma.$disconnect();
+    } catch (err) {
+      console.error("[DueMate Scheduler] Error during shutdown:", err);
+      process.exit(1);
+    }
     process.exit(0);
   };
 
-  process.on("SIGINT", shutdown);
-  process.on("SIGTERM", shutdown);
+  process.on("SIGINT", () => void shutdown("SIGINT"));
+  process.on("SIGTERM", () => void shutdown("SIGTERM"));
 }
 
 main().catch((err) => {

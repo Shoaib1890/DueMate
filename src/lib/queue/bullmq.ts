@@ -1,4 +1,5 @@
 import { Queue } from "bullmq";
+import type IORedis from "ioredis";
 import { getRedisConnection } from "@/lib/queue/connection";
 
 export const REMINDER_QUEUE_NAME = "duemate-reminders";
@@ -11,16 +12,20 @@ export interface ReminderJobData {
   expenseId: string;
 }
 
+export type ReminderDlqJobData = ReminderJobData & { failureReason: string };
+
 const globalForQueues = globalThis as unknown as {
   reminderQueue: Queue<ReminderJobData> | null | undefined;
-  reminderDlq: Queue<ReminderJobData & { failureReason: string }> | null | undefined;
+  reminderQueueConnection: IORedis | null | undefined;
+  reminderDlq: Queue<ReminderDlqJobData> | null | undefined;
+  reminderDlqConnection: IORedis | null | undefined;
 };
 
 export function getReminderQueue(): Queue<ReminderJobData> | null {
   const connection = getRedisConnection();
   if (!connection) return null;
 
-  if (!globalForQueues.reminderQueue) {
+  if (!globalForQueues.reminderQueue || globalForQueues.reminderQueueConnection !== connection) {
     globalForQueues.reminderQueue = new Queue<ReminderJobData>(REMINDER_QUEUE_NAME, {
       connection,
       defaultJobOptions: {
@@ -36,31 +41,55 @@ export function getReminderQueue(): Queue<ReminderJobData> | null {
         removeOnFail: false,
       },
     });
+    globalForQueues.reminderQueueConnection = connection;
   }
 
   return globalForQueues.reminderQueue;
 }
 
-export function getReminderDeadLetterQueue(): Queue<
-  ReminderJobData & { failureReason: string }
-> | null {
+/**
+ * Creates a dedicated Dead Letter Queue bound to an explicit non-blocking IORedis connection
+ * (used by long-running workers so DLQ writes never share the Worker's blocking connection).
+ */
+export function createReminderDeadLetterQueue(
+  connection: IORedis
+): Queue<ReminderDlqJobData> {
+  return new Queue<ReminderDlqJobData>(REMINDER_DLQ_NAME, {
+    connection,
+    defaultJobOptions: {
+      removeOnComplete: false,
+      removeOnFail: false,
+    },
+  });
+}
+
+export function getReminderDeadLetterQueue(): Queue<ReminderDlqJobData> | null {
   const connection = getRedisConnection();
   if (!connection) return null;
 
-  if (!globalForQueues.reminderDlq) {
-    globalForQueues.reminderDlq = new Queue<ReminderJobData & { failureReason: string }>(
-      REMINDER_DLQ_NAME,
-      {
-        connection,
-        defaultJobOptions: {
-          removeOnComplete: false,
-          removeOnFail: false,
-        },
-      }
-    );
+  if (!globalForQueues.reminderDlq || globalForQueues.reminderDlqConnection !== connection) {
+    globalForQueues.reminderDlq = createReminderDeadLetterQueue(connection);
+    globalForQueues.reminderDlqConnection = connection;
   }
 
   return globalForQueues.reminderDlq;
+}
+
+export async function closeBullMqQueues(): Promise<void> {
+  const closes: Promise<void>[] = [];
+  if (globalForQueues.reminderQueue) {
+    const q = globalForQueues.reminderQueue;
+    globalForQueues.reminderQueue = null;
+    globalForQueues.reminderQueueConnection = null;
+    closes.push(q.close().catch(() => undefined));
+  }
+  if (globalForQueues.reminderDlq) {
+    const dlq = globalForQueues.reminderDlq;
+    globalForQueues.reminderDlq = null;
+    globalForQueues.reminderDlqConnection = null;
+    closes.push(dlq.close().catch(() => undefined));
+  }
+  await Promise.all(closes);
 }
 
 /**

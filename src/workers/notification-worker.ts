@@ -1,7 +1,11 @@
 import { Worker } from "bullmq";
-import { getRedisConnection, isRedisConfigured } from "../lib/queue/connection";
 import {
-  getReminderDeadLetterQueue,
+  closeRedisConnection,
+  createWorkerRedisConnection,
+  isRedisConfigured,
+} from "../lib/queue/connection";
+import {
+  createReminderDeadLetterQueue,
   REMINDER_QUEUE_NAME,
   type ReminderJobData,
 } from "../lib/queue/bullmq";
@@ -16,11 +20,19 @@ async function startNotificationWorker() {
     process.exit(1);
   }
 
-  const connection = getRedisConnection();
-  if (!connection) {
-    console.error("[DueMate Worker] Unable to initialize Redis connection.");
+  // Dedicated persistent Redis connection exclusively for BullMQ Worker blocking commands
+  const workerConnection = createWorkerRedisConnection("notification-worker");
+  // Separate non-blocking Redis connection for Dead Letter Queue writes
+  const dlqConnection = createWorkerRedisConnection("notification-dlq");
+
+  if (!workerConnection || !dlqConnection) {
+    console.error("[DueMate Worker] Unable to initialize Redis connections.");
+    await closeRedisConnection(workerConnection);
+    await closeRedisConnection(dlqConnection);
     process.exit(1);
   }
+
+  const dlq = createReminderDeadLetterQueue(dlqConnection);
 
   const worker = new Worker<ReminderJobData>(
     REMINDER_QUEUE_NAME,
@@ -32,7 +44,7 @@ async function startNotificationWorker() {
       return result;
     },
     {
-      connection,
+      connection: workerConnection,
       concurrency: Number(process.env.WORKER_CONCURRENCY ?? 20),
       limiter: {
         max: 200,
@@ -53,12 +65,16 @@ async function startNotificationWorker() {
     );
 
     if (job && job.attemptsMade >= (job.opts.attempts ?? 5)) {
-      const dlq = getReminderDeadLetterQueue();
-      if (dlq) {
+      try {
         await dlq.add("dead-letter-reminder", {
           ...job.data,
           failureReason: err.message,
         });
+      } catch (dlqErr) {
+        console.error(
+          "[DueMate Worker] Failed to enqueue dead-letter job:",
+          dlqErr instanceof Error ? dlqErr.message : dlqErr
+        );
       }
     }
   });
@@ -67,15 +83,27 @@ async function startNotificationWorker() {
     `[DueMate Worker] Listening on BullMQ queue "${REMINDER_QUEUE_NAME}" (concurrency=${process.env.WORKER_CONCURRENCY ?? 20})`
   );
 
-  const shutdown = async () => {
-    console.info("[DueMate Worker] Shutting down gracefully...");
-    await worker.close();
-    await prisma.$disconnect();
+  let isShuttingDown = false;
+  const shutdown = async (signal: string) => {
+    if (isShuttingDown) return;
+    isShuttingDown = true;
+
+    console.info(`[DueMate Worker] Received ${signal}; shutting down gracefully...`);
+    try {
+      await worker.close();
+      await dlq.close();
+      await closeRedisConnection(workerConnection);
+      await closeRedisConnection(dlqConnection);
+      await prisma.$disconnect();
+    } catch (err) {
+      console.error("[DueMate Worker] Error during shutdown:", err);
+      process.exit(1);
+    }
     process.exit(0);
   };
 
-  process.on("SIGINT", shutdown);
-  process.on("SIGTERM", shutdown);
+  process.on("SIGINT", () => void shutdown("SIGINT"));
+  process.on("SIGTERM", () => void shutdown("SIGTERM"));
 }
 
 startNotificationWorker().catch((err) => {
