@@ -202,9 +202,9 @@ export function computeExpenseDisplayStatus(
 
   let isPaidThisMonth = false;
   if (expense.recurrence === "MONTHLY" && expense.lastPaidCycleDate) {
-    const lastCycleStr = formatDateOnlyUtc(expense.lastPaidCycleDate);
+    const lastCycleYearMonth = formatDateOnlyUtc(expense.lastPaidCycleDate).slice(0, 7);
     const currentYearMonth = todayLocal.toFormat("yyyy-MM");
-    if (lastCycleStr.startsWith(currentYearMonth) && dueLocal.toFormat("yyyy-MM") > currentYearMonth) {
+    if (lastCycleYearMonth >= currentYearMonth && dueLocal.toFormat("yyyy-MM") > currentYearMonth) {
       isPaidThisMonth = true;
     }
   }

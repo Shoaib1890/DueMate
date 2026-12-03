@@ -325,7 +325,7 @@ export function ExpensesClient() {
                       </td>
                       <td className="px-5 py-4">
                         <div className="flex items-center justify-end gap-1.5">
-                          {exp.status !== "PAID" && (
+                          {exp.displayStatus !== "PAID" && exp.displayStatus !== "PAUSED" ? (
                             <button
                               type="button"
                               onClick={() => setPayingExpense(exp)}
@@ -335,7 +335,15 @@ export function ExpensesClient() {
                               <CheckCircle2 className="h-3.5 w-3.5" />
                               Pay
                             </button>
-                          )}
+                          ) : exp.displayStatus === "PAID" ? (
+                            <span
+                              title="Already paid for this billing cycle"
+                              className="inline-flex items-center gap-1 rounded-lg border border-emerald-100 bg-emerald-50/50 px-2.5 py-1.5 text-xs font-medium text-emerald-600/80"
+                            >
+                              <CheckCircle2 className="h-3.5 w-3.5" />
+                              Paid
+                            </span>
+                          ) : null}
                           <button
                             type="button"
                             onClick={() => {
@@ -384,7 +392,7 @@ export function ExpensesClient() {
                     </span>
                   </div>
                   <div className="flex items-center justify-end gap-2 pt-1">
-                    {exp.status !== "PAID" && (
+                    {exp.displayStatus !== "PAID" && exp.displayStatus !== "PAUSED" ? (
                       <button
                         type="button"
                         onClick={() => setPayingExpense(exp)}
@@ -392,7 +400,12 @@ export function ExpensesClient() {
                       >
                         Mark Paid
                       </button>
-                    )}
+                    ) : exp.displayStatus === "PAID" ? (
+                      <span className="inline-flex items-center gap-1 rounded-lg bg-emerald-50 px-3 py-1.5 text-xs font-medium text-emerald-700">
+                        <CheckCircle2 className="h-3.5 w-3.5" />
+                        Paid
+                      </span>
+                    ) : null}
                     <button
                       type="button"
                       onClick={() => {

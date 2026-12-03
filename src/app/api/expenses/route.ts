@@ -37,7 +37,6 @@ export async function GET(req: NextRequest) {
       status: "ACTIVE",
       lastPaidCycleDate: {
         gte: monthStartUtc,
-        lte: monthEndUtc,
       },
       dueDate: {
         gt: monthEndUtc,

@@ -4,7 +4,9 @@ import { requireAuthUser } from "@/lib/auth";
 import { markPaidSchema, recordIdSchema } from "@/lib/validators";
 import {
   advanceMonthlyDate,
+  computeExpenseDisplayStatus,
   computeReminderTriggerUtc,
+  formatDateOnlyUtc,
   safeTimezone,
 } from "@/lib/date-utils";
 import { serializeExpense, serializePayment } from "@/lib/serializers";
@@ -41,8 +43,21 @@ export async function POST(
       throw new HttpError(404, "NOT_FOUND", "Expense not found.");
     }
 
-    if (expense.status === "PAID" && expense.recurrence === "ONE_TIME") {
-      throw new HttpError(409, "ALREADY_PAID", "This one-time expense has already been marked as paid.");
+    const computedStatus = computeExpenseDisplayStatus(expense, tz);
+    if (computedStatus.displayStatus === "PAID") {
+      const message =
+        expense.recurrence === "MONTHLY"
+          ? `This expense is already paid for the current billing cycle. Next due date is ${formatDateOnlyUtc(expense.dueDate)}.`
+          : "This one-time expense has already been marked as paid.";
+      throw new HttpError(409, "ALREADY_PAID", message);
+    }
+
+    if (expense.status === "PAUSED") {
+      throw new HttpError(
+        409,
+        "EXPENSE_PAUSED",
+        "Resume this paused expense before recording a payment."
+      );
     }
 
     const paidAt = input.paidAt ? new Date(input.paidAt) : new Date();
